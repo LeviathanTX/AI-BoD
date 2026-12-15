@@ -204,7 +204,10 @@ const auth = {
   async resetPasswordForEmail(email: string, opts?: { redirectTo?: string }) {
     try {
       const a = await firebaseAuth();
-      const url = opts?.redirectTo || `${window.location.origin}/`;
+      // Firebase shows its own reset page; afterwards, send people back to the
+      // home page to sign in (the old Supabase /reset-password page isn't used).
+      void opts;
+      const url = `${window.location.origin}/`;
       await withContinueFallback(withUrl =>
         sendPasswordResetEmail(a, email, withUrl ? { url } : undefined)
       );
