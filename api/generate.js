@@ -11,8 +11,11 @@ export default async function handler(req, res) {
     'https://ai-bod-ochre.vercel.app',
     'https://bearable-ai-advisors.vercel.app',
     'https://elite-ai-advisory.vercel.app',
+    'https://bod.bearableai.com',
     'http://localhost:3000',
-    'http://localhost:3001'
+    'http://localhost:3001',
+    // Extra origins (for example the Cloud Run test address), comma-separated.
+    ...(process.env.ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean)
   ];
 
   const origin = req.headers.origin;

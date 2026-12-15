@@ -1,0 +1,10 @@
+{
+  "name": "ai-bod-server",
+  "private": true,
+  "description": "Runtime dependencies for the Cloud Run server (server/index.mjs and api/*).",
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.990.0",
+    "@aws-sdk/client-sfn": "^3.1024.0",
+    "express": "^4.21.2"
+  }
+}

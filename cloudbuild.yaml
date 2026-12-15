@@ -1,0 +1,52 @@
+# Build and deploy AI-BoD to Cloud Run.
+# Run by hand:  gcloud builds submit --config cloudbuild.yaml \
+#   --substitutions=_SUPABASE_URL=...,_SUPABASE_ANON_KEY=...,COMMIT_SHA=$(git rev-parse --short HEAD)
+# Secrets (set their values in Secret Manager, never in this file):
+#   aibod-aws-access-key-id, aibod-aws-secret-access-key,
+#   aibod-claude-api-key, aibod-openai-api-key
+substitutions:
+  _REGION: us-central1
+  _SERVICE: ai-bod
+  _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/app/ai-bod
+  _SUPABASE_URL: ''
+  _SUPABASE_ANON_KEY: ''
+  _AWS_REGION: us-east-1
+  _ALLOWED_ORIGINS: ''
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg=REACT_APP_SUPABASE_URL=${_SUPABASE_URL}
+      - --build-arg=REACT_APP_SUPABASE_ANON_KEY=${_SUPABASE_ANON_KEY}
+      - -t
+      - ${_IMAGE}:${COMMIT_SHA}
+      - .
+
+  - name: gcr.io/cloud-builders/docker
+    args: [push, '${_IMAGE}:${COMMIT_SHA}']
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_IMAGE}:${COMMIT_SHA}
+      - --region=${_REGION}
+      - --service-account=aibod-runtime@${PROJECT_ID}.iam.gserviceaccount.com
+      - --cpu=1
+      - --memory=1Gi
+      - --min-instances=0
+      - --max-instances=3
+      - --timeout=60
+      - --allow-unauthenticated
+      - --set-env-vars=AWS_REGION=${_AWS_REGION},ALLOWED_ORIGINS=${_ALLOWED_ORIGINS}
+      - --update-secrets=AWS_ACCESS_KEY_ID=aibod-aws-access-key-id:latest,AWS_SECRET_ACCESS_KEY=aibod-aws-secret-access-key:latest,CLAUDE_API_KEY=aibod-claude-api-key:latest,OPENAI_API_KEY=aibod-openai-api-key:latest
+      - --quiet
+
+images:
+  - ${_IMAGE}:${COMMIT_SHA}
+
+options:
+  logging: CLOUD_LOGGING_ONLY
