@@ -18,7 +18,7 @@ if ! gcloud sql instances describe "$INSTANCE" >/dev/null 2>&1; then
   gcloud sql instances create "$INSTANCE" --database-version=POSTGRES_16 \
     --edition=enterprise --tier=db-f1-micro --region="$REGION" \
     --storage-type=SSD --storage-size=10 --storage-auto-increase \
-    --backup-start-time=08:00 --database-flags=cloudsql.iam_authentication=off
+    --backup-start-time=08:00
 fi
 
 gcloud sql databases describe "$DB" --instance="$INSTANCE" >/dev/null 2>&1 ||
