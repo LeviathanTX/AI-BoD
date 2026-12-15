@@ -80,7 +80,7 @@ export async function saveConversation(
 
     // Don't save to database in demo mode
     const isDemoMode =
-      !process.env.REACT_APP_SUPABASE_URL || process.env.REACT_APP_BYPASS_AUTH === 'true';
+      process.env.REACT_APP_BYPASS_AUTH === 'true';
     if (isDemoMode) {
       console.log('Demo mode - conversation saved to localStorage only');
       return { success: true };
@@ -149,7 +149,7 @@ export async function loadConversations(
 
     // Don't query database in demo mode
     const isDemoMode =
-      !process.env.REACT_APP_SUPABASE_URL || process.env.REACT_APP_BYPASS_AUTH === 'true';
+      process.env.REACT_APP_BYPASS_AUTH === 'true';
 
     if (!isDemoMode && userId) {
       // Fetch from Supabase
@@ -260,7 +260,7 @@ export async function deleteConversation(
 
     // Delete from database
     const isDemoMode =
-      !process.env.REACT_APP_SUPABASE_URL || process.env.REACT_APP_BYPASS_AUTH === 'true';
+      process.env.REACT_APP_BYPASS_AUTH === 'true';
     if (!isDemoMode) {
       const { error } = await supabase.from('conversations').delete().eq('id', conversationId);
 
@@ -285,7 +285,7 @@ export async function loadConversation(
   try {
     // Try database first
     const isDemoMode =
-      !process.env.REACT_APP_SUPABASE_URL || process.env.REACT_APP_BYPASS_AUTH === 'true';
+      process.env.REACT_APP_BYPASS_AUTH === 'true';
 
     if (!isDemoMode) {
       const { data, error } = await supabase

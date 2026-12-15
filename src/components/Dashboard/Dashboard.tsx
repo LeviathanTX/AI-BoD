@@ -42,7 +42,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ onModeSelect }) => {
   const [showQuickStart, setShowQuickStart] = useState(false);
   const [localConversations, setLocalConversations] = useState<any[]>([]);
 
-  const isDemoMode = !process.env.REACT_APP_SUPABASE_URL;
+  const isDemoMode = process.env.REACT_APP_BYPASS_AUTH === 'true';
 
   // Load conversations from localStorage in demo mode
   const loadLocalConversations = () => {

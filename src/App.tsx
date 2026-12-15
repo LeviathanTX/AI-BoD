@@ -29,7 +29,7 @@ function LandingPage({
   onGetStarted: () => void;
   onLogin: (email?: string, password?: string) => void;
 }) {
-  const isDemoMode = !process.env.REACT_APP_SUPABASE_URL;
+  const isDemoMode = process.env.REACT_APP_BYPASS_AUTH === 'true';
   const [showTermsOfService, setShowTermsOfService] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
 
@@ -134,10 +134,10 @@ function LandingPage({
           {/* CTA Buttons */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center mb-12">
             <button
-              onClick={() => onLogin('founder@demo.com', 'demo123')}
+              onClick={() => (isDemoMode ? onLogin('founder@demo.com', 'demo123') : onLogin())}
               className="px-8 py-4 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl font-bold text-lg hover:from-blue-600 hover:to-purple-700 transition-all shadow-lg shadow-purple-500/25 hover:shadow-purple-500/40"
             >
-              Try Demo Now - Free
+              {isDemoMode ? 'Try Demo Now - Free' : 'Sign In'}
             </button>
             <button
               onClick={onGetStarted}
@@ -285,33 +285,37 @@ function LandingPage({
         {/* Get Started Section */}
         <div className="bg-white/5 backdrop-blur-sm rounded-2xl p-8 mb-16 border border-white/10">
           <h2 className="text-2xl font-bold text-white text-center mb-8">Get Started in Seconds</h2>
-          <div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
+          <div
+            className={`grid gap-8 mx-auto ${isDemoMode ? 'md:grid-cols-2 max-w-4xl' : 'max-w-md'}`}
+          >
             {/* Demo Account */}
-            <div className="bg-white/5 rounded-xl p-6 border border-blue-400/30">
-              <div className="text-center mb-4">
-                <div className="w-14 h-14 bg-blue-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
-                  <span className="text-2xl">🎯</span>
+            {isDemoMode && (
+              <div className="bg-white/5 rounded-xl p-6 border border-blue-400/30">
+                <div className="text-center mb-4">
+                  <div className="w-14 h-14 bg-blue-500/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                    <span className="text-2xl">🎯</span>
+                  </div>
+                  <h3 className="text-xl font-bold text-white">Try Demo Account</h3>
+                  <p className="text-blue-200 text-sm">Instant access, no signup</p>
                 </div>
-                <h3 className="text-xl font-bold text-white">Try Demo Account</h3>
-                <p className="text-blue-200 text-sm">Instant access, no signup</p>
+                <div className="bg-black/20 rounded-lg p-4 mb-4">
+                  <div className="flex justify-between text-sm mb-2">
+                    <span className="text-blue-200">Email:</span>
+                    <code className="text-blue-400">founder@demo.com</code>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-blue-200">Password:</span>
+                    <code className="text-blue-400">demo123</code>
+                  </div>
+                </div>
+                <button
+                  onClick={() => onLogin('founder@demo.com', 'demo123')}
+                  className="w-full py-3 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors"
+                >
+                  Try Demo Now →
+                </button>
               </div>
-              <div className="bg-black/20 rounded-lg p-4 mb-4">
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-blue-200">Email:</span>
-                  <code className="text-blue-400">founder@demo.com</code>
-                </div>
-                <div className="flex justify-between text-sm">
-                  <span className="text-blue-200">Password:</span>
-                  <code className="text-blue-400">demo123</code>
-                </div>
-              </div>
-              <button
-                onClick={() => onLogin('founder@demo.com', 'demo123')}
-                className="w-full py-3 bg-blue-500 text-white rounded-lg font-semibold hover:bg-blue-600 transition-colors"
-              >
-                Try Demo Now →
-              </button>
-            </div>
+            )}
 
             {/* Free Trial */}
             <div className="bg-white/5 rounded-xl p-6 border border-purple-400/30">

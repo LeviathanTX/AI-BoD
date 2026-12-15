@@ -71,7 +71,7 @@ export function ConversationManager({ onBack }: ConversationManagerProps) {
   const [isLoading, setIsLoading] = useState(false);
 
   // Check if we're in demo mode (no Supabase configured)
-  const isDemoMode = !process.env.REACT_APP_SUPABASE_URL;
+  const isDemoMode = process.env.REACT_APP_BYPASS_AUTH === 'true';
 
   const conversationModes = [
     {

@@ -759,7 +759,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               </div>
 
               {/* Demo Mode Notice */}
-              {!process.env.REACT_APP_SUPABASE_URL && (
+              {process.env.REACT_APP_BYPASS_AUTH === 'true' && (
                 <div className="p-4 bg-yellow-50 rounded-lg border border-yellow-200">
                   <h4 className="text-sm font-medium text-yellow-900 mb-2">🚀 Demo Mode</h4>
                   <p className="text-sm text-yellow-800">
