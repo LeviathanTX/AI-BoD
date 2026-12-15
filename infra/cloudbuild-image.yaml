@@ -1,0 +1,18 @@
+# Builds and pushes the AI-BoD image only (used by infra/cloudrun-first-deploy.sh).
+substitutions:
+  _IMAGE: ''
+  _SUPABASE_URL: ''
+  _SUPABASE_ANON_KEY: ''
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg=REACT_APP_SUPABASE_URL=${_SUPABASE_URL}
+      - --build-arg=REACT_APP_SUPABASE_ANON_KEY=${_SUPABASE_ANON_KEY}
+      - -t
+      - ${_IMAGE}
+      - .
+images:
+  - ${_IMAGE}
+options:
+  logging: CLOUD_LOGGING_ONLY

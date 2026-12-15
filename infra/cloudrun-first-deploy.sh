@@ -26,7 +26,11 @@ gcloud iam service-accounts describe "$SA" >/dev/null 2>&1 ||
 TAG="$(git rev-parse --short HEAD)"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/app/${SERVICE}:${TAG}"
 
-gcloud builds submit --region="$REGION" --tag="$IMAGE" .
+# Build as the project's deployer service account (the default compute account
+# cannot read the build source bucket in this project).
+gcloud builds submit --region="$REGION" --config=infra/cloudbuild-image.yaml \
+  --service-account="projects/${PROJECT}/serviceAccounts/deployer@${PROJECT}.iam.gserviceaccount.com" \
+  --substitutions="_IMAGE=${IMAGE},_SUPABASE_URL=${SUPABASE_URL:-},_SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}" .
 
 gcloud run deploy "$SERVICE" --image="$IMAGE" --region="$REGION" \
   --service-account="$SA" --cpu=1 --memory=1Gi --min-instances=0 \
