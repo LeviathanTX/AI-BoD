@@ -1,17 +1,26 @@
-# Builds and pushes the AI-BoD image only (used by infra/cloudrun-first-deploy.sh).
+# Builds and pushes the AI-BoD image only (used by infra/cloudrun-deploy.sh).
+# The Supabase address and public (anon) key come from Secret Manager so they
+# are never typed into a shell or committed. Both are public client settings
+# that end up in the browser bundle.
 substitutions:
   _IMAGE: ''
-  _SUPABASE_URL: ''
-  _SUPABASE_ANON_KEY: ''
 steps:
   - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    secretEnv: [SUPABASE_URL, SUPABASE_ANON_KEY]
     args:
-      - build
-      - --build-arg=REACT_APP_SUPABASE_URL=${_SUPABASE_URL}
-      - --build-arg=REACT_APP_SUPABASE_ANON_KEY=${_SUPABASE_ANON_KEY}
-      - -t
-      - ${_IMAGE}
-      - .
+      - -c
+      - >-
+        docker build
+        --build-arg=REACT_APP_SUPABASE_URL="$$SUPABASE_URL"
+        --build-arg=REACT_APP_SUPABASE_ANON_KEY="$$SUPABASE_ANON_KEY"
+        -t ${_IMAGE} .
+availableSecrets:
+  secretManager:
+    - versionName: projects/${PROJECT_ID}/secrets/aibod-supabase-url/versions/latest
+      env: SUPABASE_URL
+    - versionName: projects/${PROJECT_ID}/secrets/aibod-supabase-anon-key/versions/latest
+      env: SUPABASE_ANON_KEY
 images:
   - ${_IMAGE}
 options:
