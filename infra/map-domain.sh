@@ -2,7 +2,9 @@
 # Connects bod.bearableai.com to the ai-bod Cloud Run service and prints the
 # DNS record Cloudflare needs.
 set -uo pipefail
-REGION=us-central1
+cd "$(dirname "$0")/.."
+source infra/project.env
+gcloud config set project "$PROJECT" >/dev/null
 DOMAIN=bod.bearableai.com
 echo "== Existing domain mappings"
 gcloud beta run domain-mappings list --region "$REGION" 2>&1 | head -20

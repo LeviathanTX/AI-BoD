@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build and deploy AI-BoD to Cloud Run in agent-platform-v1 (run in Cloud Shell
+# Build and deploy AI-BoD to Cloud Run in AI-BoD's own project (run in Cloud Shell
 # as bearable@bearableai.com). Safe to re-run. Deploys to the Cloud Run test
 # address only; it never touches bod.bearableai.com DNS.
 #
 # Needs infra/cloudsql-setup.sh to have run once (database + its passwords).
-# Sign-in uses the project's Firebase Auth (same user pool as Rosie).
+# Sign-in uses agent-platform-v1's Firebase Auth (same user pool as Rosie).
 # AI runs on Gemini through Vertex AI with the service account, so no key is
 # needed. Optional keys, added by hand in the Secret Manager console, switch
 # the matching advisors to those providers:
@@ -12,8 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PROJECT=agent-platform-v1
-REGION=us-central1
+source infra/project.env
 SERVICE=ai-bod
 INSTANCE="${PROJECT}:${REGION}:aibod-db"
 RUNTIME_SA="aibod-runtime@${PROJECT}.iam.gserviceaccount.com"
@@ -28,7 +27,7 @@ declare -A SECRETS=(
 gcloud config set project "$PROJECT" >/dev/null
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com \
   artifactregistry.googleapis.com secretmanager.googleapis.com \
-  sqladmin.googleapis.com aiplatform.googleapis.com firebase.googleapis.com
+  sqladmin.googleapis.com aiplatform.googleapis.com
 
 has_value() { gcloud secrets versions list "$1" --filter=state=enabled --limit=1 --format='value(name)' 2>/dev/null | grep -q .; }
 
@@ -44,11 +43,11 @@ done
 
 # Public Firebase web config (the same values Rosie's page uses).
 TOKEN="$(gcloud auth print-access-token)"
-API="https://firebase.googleapis.com/v1beta1/projects/${PROJECT}"
-APP_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" "$API/webApps" |
+API="https://firebase.googleapis.com/v1beta1/projects/${AUTH_PROJECT}"
+APP_ID="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $AUTH_PROJECT" "$API/webApps" |
   python3 -c 'import json,sys; a=json.load(sys.stdin).get("apps",[]); print(a[0]["appId"] if a else "")')"
-[ -n "$APP_ID" ] || { echo "STOPPED: no Firebase web app found in $PROJECT"; exit 1; }
-WEB_CONFIG="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $PROJECT" "$API/webApps/$APP_ID/config" |
+[ -n "$APP_ID" ] || { echo "STOPPED: no Firebase web app found in $AUTH_PROJECT"; exit 1; }
+WEB_CONFIG="$(curl -fsS -H "Authorization: Bearer $TOKEN" -H "x-goog-user-project: $AUTH_PROJECT" "$API/webApps/$APP_ID/config" |
   python3 -c 'import json,sys; c=json.load(sys.stdin); print(json.dumps({k:c[k] for k in ("apiKey","authDomain","projectId","appId","messagingSenderId","storageBucket") if c.get(k)}))')"
 
 TAG="$(git rev-parse --short HEAD)-$(date +%s)"
@@ -65,13 +64,14 @@ done
 
 URL="$(gcloud run services describe "$SERVICE" --region="$REGION" --format='value(status.url)' 2>/dev/null || true)"
 ENV_FILE="$(mktemp)"
-python3 - "$ENV_FILE" "$WEB_CONFIG" "$URL" "$INSTANCE" "$PROJECT" <<'PY'
+python3 - "$ENV_FILE" "$WEB_CONFIG" "$URL" "$INSTANCE" "$AUTH_PROJECT" "$PROJECT" <<'PY'
 import json, sys
-path, web, url, instance, project = sys.argv[1:]
+path, web, url, instance, auth_project, project = sys.argv[1:]
 env = {
   "DB_SOCKET": f"/cloudsql/{instance}",
   "DB_NAME": "aibod",
-  "FIREBASE_PROJECT_ID": project,
+  "FIREBASE_PROJECT_ID": auth_project,
+  "VERTEX_PROJECT": project,
   "FIREBASE_WEB_CONFIG": web,
   "ALLOWED_ORIGINS": url,
 }

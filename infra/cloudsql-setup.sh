@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# One-time setup of AI-BoD's database on Cloud SQL in agent-platform-v1 (run in
+# One-time setup of AI-BoD's database on Cloud SQL in AI-BoD's project (run in
 # Cloud Shell as bearable@bearableai.com). Safe to re-run: it skips what exists.
 # Passwords are generated here and go straight into Secret Manager; they are
 # never printed.
 set -euo pipefail
-PROJECT=agent-platform-v1
-REGION=us-central1
+cd "$(dirname "$0")/.."
+source infra/project.env
 INSTANCE=aibod-db
 DB=aibod
 RUNTIME_SA="aibod-runtime@${PROJECT}.iam.gserviceaccount.com"
