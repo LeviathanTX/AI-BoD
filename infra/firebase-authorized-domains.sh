@@ -12,7 +12,7 @@ echo "$CUR" | python3 -c 'import json,sys; print("Before:", json.load(sys.stdin)
 BODY=$(echo "$CUR" | python3 -c '
 import json,sys
 d=json.load(sys.stdin).get("authorizedDomains",[])
-for x in ["ai-bod-820446524820.us-central1.run.app","ai-bod-exzrnfv5ha-uc.a.run.app","bod.bearableai.com"]:
+for x in ["ai-bod-820446524820.us-central1.run.app","ai-bod-exzrnfv5ha-uc.a.run.app","ai-bod-845962049214.us-central1.run.app","ai-bod-kx453fj3ja-uc.a.run.app","bod.bearableai.com"]:
     if x not in d: d.append(x)
 print(json.dumps({"authorizedDomains":d}))')
 curl -s -X PATCH "${H[@]}" "${URL}?updateMask=authorizedDomains" -d "$BODY" \
