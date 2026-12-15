@@ -1,74 +1,90 @@
 // Production server for Google Cloud Run.
-// Serves the Create React App build as a single-page app and mounts the
-// serverless handlers in /api at the same paths Vercel used.
+// Serves the Create React App build and the API:
+//   /api/auth/config  public Firebase web config for the sign-in page
+//   /api/db/*         the app's data, as the signed-in user (Cloud SQL Postgres)
+//   /api/generate     AI replies (Gemini on Vertex; Claude/OpenAI only with keys)
+//   /api/embed        text embeddings for document search
+//   /api/team-meeting the multi-advisor team meeting
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { requireAuth, webConfig } from './auth.mjs';
+import { dbConfigured, migrate, withUser, ensureUser } from './db.mjs';
+import { createDbRouter } from './dbApi.mjs';
+import { createAiRouter, generate } from './ai.mjs';
+import { createTeamMeetingRouter } from './teamMeeting.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, '..');
-const buildDir = path.join(root, 'build');
+const buildDir = path.join(path.resolve(here, '..'), 'build');
 const port = Number(process.env.PORT || 8080);
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
 
-// Security headers (carried over from vercel.json).
 app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader(
-    'Permissions-Policy',
-    'camera=(self), microphone=(self), geolocation=(), interest-cohort=()'
-  );
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(), interest-cohort=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net; " +
-      "style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; " +
-      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.openai.com https://api.anthropic.com " +
-      "https://generativelanguage.googleapis.com https://api.deepseek.com https://api.groq.com; frame-ancestors 'none';"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://cdn.jsdelivr.net; " +
+      "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; " +
+      "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; " +
+      "frame-src https://*.firebaseapp.com https://accounts.google.com; media-src 'self' blob:; frame-ancestors 'none';"
   );
   next();
 });
 
 app.get('/healthz', (req, res) => res.status(200).send('ok'));
 
-// Simple per-IP limit on the API. The AI proxy has no sign-in check, so this
-// caps how fast one visitor can spend model credits.
-const API_LIMIT_PER_MIN = Number(process.env.API_LIMIT_PER_MIN || 30);
-const hits = new Map();
-setInterval(() => hits.clear(), 60_000).unref();
-app.use('/api', (req, res, next) => {
-  if (req.method === 'OPTIONS') return next();
-  const key = req.ip || 'unknown';
-  const n = (hits.get(key) || 0) + 1;
-  hits.set(key, n);
-  if (n > API_LIMIT_PER_MIN) {
-    return res.status(429).json({ error: 'Too many requests, try again in a minute' });
-  }
-  next();
-});
-app.use('/api', express.json({ limit: '10mb' }));
-
-const routes = {
-  '/api/generate': '../api/generate.js',
-  '/api/v2/team-meeting': '../api/v2/team-meeting.js',
-  '/api/v2/team-meeting-minimal': '../api/v2/team-meeting-minimal.js',
-  '/api/v2/test': '../api/v2/test.js',
-};
-for (const [route, file] of Object.entries(routes)) {
-  const mod = await import(new URL(file, import.meta.url));
-  const handler = mod.default?.default || mod.default || mod;
-  app.all(route, (req, res, next) => {
-    Promise.resolve(handler(req, res)).catch(next);
-  });
+// Rate limits: a generous one per visitor for the whole API, and a tighter
+// one per signed-in user for model calls (they cost money).
+function limiter(perMinute, keyOf) {
+  const hits = new Map();
+  setInterval(() => hits.clear(), 60_000).unref();
+  return (req, res, next) => {
+    if (req.method === 'OPTIONS') return next();
+    const key = keyOf(req);
+    const n = (hits.get(key) || 0) + 1;
+    hits.set(key, n);
+    if (n > perMinute) return res.status(429).json({ error: 'Too many requests, try again in a minute' });
+    next();
+  };
 }
+app.use('/api', limiter(Number(process.env.API_LIMIT_PER_MIN || 600), req => req.ip || 'unknown'));
+const aiLimit = limiter(Number(process.env.AI_LIMIT_PER_MIN || 30), req => req.user?.uid || req.ip);
+
+app.get('/api/auth/config', (req, res) => {
+  const cfg = webConfig();
+  if (!cfg) return res.status(503).json({ error: 'Sign-in is not configured' });
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json(cfg);
+});
+
+const auth = requireAuth();
+let dbReady = false;
+app.use('/api/db', express.json({ limit: '5mb' }), auth, (req, res, next) =>
+  dbReady ? next() : res.status(503).json({ error: { message: 'Database is starting, try again shortly', code: 'db_unavailable' } })
+);
+app.use('/api/db', createDbRouter({ withUser, ensureUser }));
+
+const ai = createAiRouter();
+app.use(['/api/generate', '/api/embed'], express.json({ limit: '2mb' }), auth, aiLimit);
+app.use('/api', ai);
+
+app.use(
+  '/api/team-meeting',
+  auth,
+  aiLimit,
+  createTeamMeetingRouter({
+    generate: args => generate({ ...args, system: args.system || '' }, { service: 'gemini' }),
+  })
+);
+
 app.all('/api/*', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-// Static files: hashed assets cache for a year, HTML never caches.
 app.use(
   express.static(buildDir, {
     index: false,
@@ -81,8 +97,6 @@ app.use(
     },
   })
 );
-
-// Single-page app fallback.
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.join(buildDir, 'index.html'));
@@ -93,4 +107,23 @@ app.use((err, req, res, next) => {
   if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
 });
 
+async function startDb() {
+  if (!dbConfigured()) {
+    console.warn('No database configured (DB_SOCKET or DB_HOST); data routes will return 503');
+    return;
+  }
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      await migrate();
+      dbReady = true;
+      console.log('Database schema is up to date');
+      return;
+    } catch (err) {
+      console.error(`Database setup failed (attempt ${attempt}):`, err.message);
+      await new Promise(r => setTimeout(r, attempt * 3000));
+    }
+  }
+}
+
 app.listen(port, () => console.log(`AI-BoD listening on ${port}`));
+startDb();

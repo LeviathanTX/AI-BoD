@@ -4,9 +4,13 @@ import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 import { initSentry } from './sentry';
+import { installAuthFetch } from './services/authFetch';
 
 // Initialize Sentry for error tracking
 initSentry();
+
+// Send the signed-in user's token with every call to our own /api/.
+installAuthFetch();
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
 root.render(

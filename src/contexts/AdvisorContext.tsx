@@ -1554,7 +1554,7 @@ export const AdvisorProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       // Convert database records to CelebrityAdvisor format and enhance with system prompts
-      const enhancedAdvisors = (data || []).map(dbAdvisor => {
+      const enhancedAdvisors = (data || []).map((dbAdvisor: any) => {
         const advisor: CelebrityAdvisor = {
           id: dbAdvisor.id,
           name: dbAdvisor.name,

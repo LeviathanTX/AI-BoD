@@ -10,7 +10,7 @@
  * - VC framework-based analysis
  */
 
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from './supabase';
 import { SecureAIServiceClient, createSecureAIClient } from './secureAIService';
 import { VectorEmbeddingsService, createVectorEmbeddingsService } from './VectorEmbeddingsService';
 import {
@@ -143,7 +143,7 @@ export class EnhancedDocumentAnalyzer {
         .neq('id', documentId)
         .limit(50);
 
-      const allDocIds = [documentId, ...(allDocs?.map(d => d.id) || [])];
+      const allDocIds = [documentId, ...(allDocs?.map((d: any) => d.id) || [])];
       const relationships = await this.relationshipTracker.discoverRelationships(allDocIds);
 
       return {
@@ -307,7 +307,7 @@ export class EnhancedDocumentAnalyzer {
     const documentContext =
       documents
         ?.map(
-          doc => `
+          (doc: any) => `
 ### ${doc.filename}
 ${doc.content_text.substring(0, 3000)}...
 `
@@ -422,7 +422,7 @@ Return in JSON format:
 }`;
 
     const context = {
-      documents: documents?.map(d => ({
+      documents: documents?.map((d: any) => ({
         filename: d.filename,
         category: d.category,
         company: d.company_name,

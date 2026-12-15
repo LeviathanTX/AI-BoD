@@ -3,7 +3,7 @@
  * Manages relationships and connections between documents
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './supabase';
 import { SecureAIServiceClient } from './secureAIService';
 import { VectorEmbeddingsService } from './VectorEmbeddingsService';
 
@@ -430,7 +430,7 @@ Preview: ${doc2.content_text.substring(0, 500)}
 
       if (error) throw error;
 
-      return data.map(r => ({
+      return data.map((r: any) => ({
         id: r.id,
         sourceDocumentId: r.source_document_id,
         targetDocumentId: r.target_document_id,

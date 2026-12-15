@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { User as SupabaseUser, Session } from '@supabase/supabase-js';
-import { supabase, signIn, signUp, signOut, getCurrentUser } from '../services/supabase';
+import { supabase, type AppUser as SupabaseUser, type AppSession as Session, signIn, signUp, signOut, getCurrentUser } from '../services/supabase';
 import { User } from '../types';
 import { setUser as setSentryUser } from '../sentry';
 import { appConfig } from '../config/env';

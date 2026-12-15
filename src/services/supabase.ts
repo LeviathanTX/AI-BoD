@@ -1,89 +1,383 @@
-import { createClient } from '@supabase/supabase-js';
+/**
+ * AI-BoD data and sign-in, on Bearable's Google Cloud.
+ *
+ * This keeps the small part of the Supabase client API the app uses
+ * (supabase.from(...), supabase.rpc(...), supabase.auth.*) so the rest of the
+ * app is unchanged, but:
+ *   - sign-in is Firebase Auth (the same user pool as Rosie), and
+ *   - data goes to our own server (/api/db), which runs each query as the
+ *     signed-in user against Cloud SQL with row level security.
+ */
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updatePassword,
+  updateProfile as updateFirebaseProfile,
+  type User as FirebaseUser,
+} from 'firebase/auth';
+import { firebaseAuth } from './firebase';
 import { AuthResponse, SignUpData, SignInData, AuthError, AuthErrorCode } from '../types/auth';
 
-// Environment variables - these will be set in production
-const supabaseUrl = (
-  process.env.REACT_APP_SUPABASE_URL || 'https://placeholder.supabase.co'
-).trim();
-const supabaseAnonKey = (
-  process.env.REACT_APP_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBsYWNlaG9sZGVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE2NDUxOTIwMDAsImV4cCI6MTk2MDc2ODAwMH0.placeholder'
-).trim();
+// ---------------------------------------------------------------------------
+// Users and sessions, shaped like Supabase's so existing code keeps working.
+// ---------------------------------------------------------------------------
+export interface AppUser {
+  id: string;
+  email: string;
+  email_confirmed_at: string | null;
+  user_metadata: { full_name?: string };
+  created_at: string;
+}
 
-// Demo mode flag - check for both missing URL and bypass auth
-const isDemoMode =
-  !process.env.REACT_APP_SUPABASE_URL || process.env.REACT_APP_BYPASS_AUTH === 'true';
+export interface AppSession {
+  user: AppUser;
+  access_token: string;
+  /** Seconds since 1970, like Supabase. */
+  expires_at: number;
+}
 
-// Detect if browser storage is available
-function isStorageAvailable(): boolean {
+export interface ApiError {
+  message: string;
+  code?: string;
+  details?: unknown;
+  status?: number;
+}
+
+type AuthEvent = 'INITIAL_SESSION' | 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED' | 'USER_UPDATED';
+
+function toAppUser(u: FirebaseUser): AppUser {
+  return {
+    id: u.uid,
+    email: u.email || '',
+    email_confirmed_at: u.emailVerified ? u.metadata.lastSignInTime || u.metadata.creationTime || null : null,
+    user_metadata: { full_name: u.displayName || undefined },
+    created_at: u.metadata.creationTime ? new Date(u.metadata.creationTime).toISOString() : new Date().toISOString(),
+  };
+}
+
+async function toSession(u: FirebaseUser | null, forceRefresh = false): Promise<AppSession | null> {
+  if (!u) return null;
+  const t = await u.getIdTokenResult(forceRefresh);
+  return {
+    user: toAppUser(u),
+    access_token: t.token,
+    expires_at: Math.floor(new Date(t.expirationTime).getTime() / 1000),
+  };
+}
+
+function authErr(err: any): ApiError {
+  return { message: err?.message || 'Sign-in error', code: err?.code };
+}
+
+const auth = {
+  async signInWithPassword({ email, password }: { email: string; password: string }) {
+    try {
+      const a = await firebaseAuth();
+      const cred = await signInWithEmailAndPassword(a, email, password);
+      const session = await toSession(cred.user);
+      return { data: { user: session!.user, session }, error: null };
+    } catch (err: any) {
+      return { data: { user: null, session: null }, error: authErr(err) };
+    }
+  },
+
+  async signUp({ email, password, options }: { email: string; password: string; options?: { data?: { full_name?: string } } }) {
+    try {
+      const a = await firebaseAuth();
+      const cred = await createUserWithEmailAndPassword(a, email, password);
+      const fullName = options?.data?.full_name?.trim();
+      if (fullName) await updateFirebaseProfile(cred.user, { displayName: fullName }).catch(() => {});
+      await sendEmailVerification(cred.user, { url: `${window.location.origin}/` }).catch(() => {});
+      const session = await toSession(cred.user, true);
+      if (fullName) {
+        await supabase.from('users').update({ full_name: fullName }).eq('id', cred.user.uid).then(
+          () => undefined,
+          () => undefined
+        );
+      }
+      return { data: { user: session!.user, session }, error: null };
+    } catch (err: any) {
+      return { data: { user: null, session: null }, error: authErr(err) };
+    }
+  },
+
+  async signOut() {
+    try {
+      await firebaseSignOut(await firebaseAuth());
+      return { error: null };
+    } catch (err: any) {
+      return { error: authErr(err) };
+    }
+  },
+
+  async getSession() {
+    try {
+      const a = await firebaseAuth();
+      await a.authStateReady();
+      return { data: { session: await toSession(a.currentUser) }, error: null };
+    } catch (err: any) {
+      return { data: { session: null }, error: authErr(err) };
+    }
+  },
+
+  async refreshSession() {
+    try {
+      const a = await firebaseAuth();
+      await a.authStateReady();
+      const session = await toSession(a.currentUser, true);
+      return { data: { session, user: session?.user ?? null }, error: null };
+    } catch (err: any) {
+      return { data: { session: null, user: null }, error: authErr(err) };
+    }
+  },
+
+  async getUser() {
+    try {
+      const a = await firebaseAuth();
+      await a.authStateReady();
+      return { data: { user: a.currentUser ? toAppUser(a.currentUser) : null }, error: null };
+    } catch (err: any) {
+      return { data: { user: null }, error: authErr(err) };
+    }
+  },
+
+  onAuthStateChange(callback: (event: AuthEvent, session: AppSession | null) => void) {
+    let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
+    let first = true;
+    firebaseAuth()
+      .then(a => {
+        if (cancelled) return;
+        unsubscribe = onAuthStateChanged(a, async u => {
+          const event: AuthEvent = first ? 'INITIAL_SESSION' : u ? 'SIGNED_IN' : 'SIGNED_OUT';
+          first = false;
+          callback(event, await toSession(u).catch(() => null));
+        });
+      })
+      .catch(err => {
+        console.error('Sign-in is not available:', err?.message || err);
+        if (!cancelled) callback('INITIAL_SESSION', null);
+      });
+    return {
+      data: {
+        subscription: {
+          unsubscribe: () => {
+            cancelled = true;
+            unsubscribe?.();
+          },
+        },
+      },
+    };
+  },
+
+  async resetPasswordForEmail(email: string, opts?: { redirectTo?: string }) {
+    try {
+      const a = await firebaseAuth();
+      await sendPasswordResetEmail(a, email, opts?.redirectTo ? { url: opts.redirectTo } : undefined);
+      return { data: {}, error: null };
+    } catch (err: any) {
+      // Don't reveal whether an account exists.
+      if (err?.code === 'auth/user-not-found') return { data: {}, error: null };
+      return { data: null, error: authErr(err) };
+    }
+  },
+
+  async updateUser({ password }: { password?: string }) {
+    try {
+      const a = await firebaseAuth();
+      await a.authStateReady();
+      if (!a.currentUser) return { data: { user: null }, error: { message: 'Not signed in' } };
+      if (password) await updatePassword(a.currentUser, password);
+      return { data: { user: toAppUser(a.currentUser) }, error: null };
+    } catch (err: any) {
+      return { data: { user: null }, error: authErr(err) };
+    }
+  },
+
+  async resend(_args: { type: string; email: string }) {
+    try {
+      const a = await firebaseAuth();
+      await a.authStateReady();
+      if (!a.currentUser) return { data: null, error: { message: 'Please sign in first' } };
+      await sendEmailVerification(a.currentUser, { url: `${window.location.origin}/` });
+      return { data: null, error: null };
+    } catch (err: any) {
+      return { data: null, error: authErr(err) };
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Data: a small query builder that sends one request to /api/db/query.
+// ---------------------------------------------------------------------------
+type Filter = { column: string; op: string; value: unknown };
+interface DbResult<T = any> {
+  data: T;
+  error: ApiError | null;
+  count: number | null;
+  status: number;
+}
+
+async function postDb(path: string, body: unknown): Promise<DbResult> {
   try {
-    const test = '__storage_test__';
-    localStorage.setItem(test, test);
-    localStorage.removeItem(test);
-    return true;
-  } catch (e) {
-    console.warn('⚠️ localStorage is blocked or unavailable:', e);
-    return false;
+    // The Authorization header is added by installAuthFetch().
+    const r = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const e = json?.error;
+      const error: ApiError =
+        typeof e === 'object' && e
+          ? { message: e.message || 'Request failed', code: e.code, details: e.details, status: r.status }
+          : { message: typeof e === 'string' ? e : `Request failed (${r.status})`, status: r.status };
+      return { data: null, error, count: null, status: r.status };
+    }
+    return { data: json.data ?? null, error: null, count: json.count ?? null, status: r.status };
+  } catch (err: any) {
+    return { data: null, error: { message: err?.message || 'Network error', code: 'network_error' }, count: null, status: 0 };
   }
 }
 
-const storageAvailable = isStorageAvailable();
-
-// Debug logging with more details
-console.log('🔧 Supabase initialization:', {
-  url: supabaseUrl,
-  urlSource: process.env.REACT_APP_SUPABASE_URL ? 'env var' : 'fallback',
-  hasAnonKey: !!supabaseAnonKey,
-  anonKeyLength: supabaseAnonKey?.length || 0,
-  keySource: process.env.REACT_APP_SUPABASE_ANON_KEY ? 'env var' : 'fallback',
-  isDemoMode,
-  envVarPresent: !!process.env.REACT_APP_SUPABASE_URL,
-  storageAvailable,
-});
-
-// Alert if using fallback values
-if (isDemoMode) {
-  console.warn('⚠️ RUNNING IN DEMO MODE - No Supabase URL configured');
-} else {
-  console.log('✅ Production mode - Using real Supabase at:', supabaseUrl);
+function parseOrValue(op: string, raw: string): unknown {
+  if (op === 'in') {
+    return raw
+      .replace(/^\(/, '')
+      .replace(/\)$/, '')
+      .split(',')
+      .map(s => s.trim().replace(/^"(.*)"$/, '$1'));
+  }
+  if (op === 'is') return raw === 'null' ? null : raw === 'true' ? true : raw === 'false' ? false : raw;
+  return raw.replace(/^"(.*)"$/, '$1');
 }
 
-// If storage is blocked, warn the user
-if (!storageAvailable && !isDemoMode) {
-  console.error(`
-    ❌ Browser storage is blocked!
-
-    This browser has localStorage disabled or blocked. This may be due to:
-    - Private/Incognito browsing mode
-    - Browser privacy settings (e.g., Safari's "Prevent cross-site tracking")
-    - Browser extensions (ad blockers, privacy tools)
-    - Corporate firewall or security policies
-
-    Authentication will work but sessions won't persist between page refreshes.
-    You'll need to log in each time you visit the site.
-
-    To fix: Enable localStorage in your browser settings or use a different browser.
-  `);
+/** Parse Supabase's or() string, e.g. "a.eq.x,b.in.(1,2)". */
+export function parseOrFilter(expr: string): Filter[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let cur = '';
+  for (const ch of expr) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === '(') depth++;
+    if (!quoted && ch === ')') depth--;
+    if (!quoted && depth === 0 && ch === ',') {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur) parts.push(cur);
+  return parts.map(p => {
+    const m = /^\s*([a-z_][a-z0-9_]*)\.([a-z]+)\.(.*)$/i.exec(p);
+    if (!m) throw new Error(`Unsupported or() filter: ${p}`);
+    return { column: m[1], op: m[2], value: parseOrValue(m[2], m[3]) };
+  });
 }
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    autoRefreshToken: !isDemoMode && storageAvailable,
-    persistSession: !isDemoMode && storageAvailable,
-    detectSessionInUrl: true, // Enable session detection in URL for proper auth flows
-    storage: storageAvailable
-      ? undefined
-      : {
-          // Memory-only storage fallback for when localStorage is blocked
-          getItem: (key: string) => null,
-          setItem: (key: string, value: string) => {},
-          removeItem: (key: string) => {},
-        },
-    storageKey: 'ai-bod-auth', // Custom storage key to avoid conflicts
+class QueryBuilder<T = any> implements PromiseLike<DbResult<T>> {
+  private req: Record<string, any>;
+
+  constructor(table: string) {
+    this.req = { table, op: 'select', filters: [] as Filter[], or: [] as Filter[][], order: [] };
+  }
+
+  select(columns?: string, _opts?: { count?: string; head?: boolean }) {
+    if (this.req.op === 'select') this.req.columns = columns;
+    else this.req.returning = columns && columns.trim() ? columns : true;
+    return this;
+  }
+  insert(values: any) {
+    this.req.op = 'insert';
+    this.req.values = values;
+    return this;
+  }
+  upsert(values: any, opts?: { onConflict?: string; ignoreDuplicates?: boolean }) {
+    this.req.op = 'upsert';
+    this.req.values = values;
+    if (opts?.onConflict) this.req.onConflict = opts.onConflict;
+    if (opts?.ignoreDuplicates) this.req.ignoreDuplicates = true;
+    return this;
+  }
+  update(values: any) {
+    this.req.op = 'update';
+    this.req.values = values;
+    return this;
+  }
+  delete() {
+    this.req.op = 'delete';
+    return this;
+  }
+
+  private f(column: string, op: string, value: unknown) {
+    this.req.filters.push({ column, op, value });
+    return this;
+  }
+  eq(c: string, v: unknown) { return this.f(c, 'eq', v); }
+  neq(c: string, v: unknown) { return this.f(c, 'neq', v); }
+  gt(c: string, v: unknown) { return this.f(c, 'gt', v); }
+  gte(c: string, v: unknown) { return this.f(c, 'gte', v); }
+  lt(c: string, v: unknown) { return this.f(c, 'lt', v); }
+  lte(c: string, v: unknown) { return this.f(c, 'lte', v); }
+  like(c: string, v: string) { return this.f(c, 'like', v); }
+  ilike(c: string, v: string) { return this.f(c, 'ilike', v); }
+  in(c: string, v: unknown[]) { return this.f(c, 'in', v); }
+  contains(c: string, v: unknown) { return this.f(c, 'contains', v); }
+  is(c: string, v: null | boolean) { return this.f(c, 'is', v); }
+  or(expr: string) {
+    this.req.or.push(parseOrFilter(expr));
+    return this;
+  }
+  order(column: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) {
+    this.req.order.push({ column, ascending: opts?.ascending !== false, nullsFirst: opts?.nullsFirst });
+    return this;
+  }
+  limit(n: number) {
+    this.req.limit = n;
+    return this;
+  }
+  range(from: number, to: number) {
+    this.req.offset = from;
+    this.req.limit = to - from + 1;
+    return this;
+  }
+  single() {
+    this.req.single = 'single';
+    return this;
+  }
+  maybeSingle() {
+    this.req.single = 'maybe';
+    return this;
+  }
+
+  then<R1 = DbResult<T>, R2 = never>(
+    onfulfilled?: ((value: DbResult<T>) => R1 | PromiseLike<R1>) | null,
+    onrejected?: ((reason: any) => R2 | PromiseLike<R2>) | null
+  ): PromiseLike<R1 | R2> {
+    return postDb('/api/db/query', this.req).then(onfulfilled as any, onrejected as any);
+  }
+}
+
+export const supabase = {
+  auth,
+  from<T = any>(table: string) {
+    return new QueryBuilder<T>(table);
   },
-});
+  rpc<T = any>(name: string, args: Record<string, unknown> = {}): PromiseLike<DbResult<T>> {
+    return postDb(`/api/db/rpc/${encodeURIComponent(name)}`, args);
+  },
+};
 
-// Database Tables Schema (for reference)
+/** Shared client for older services that used to call createClient(url, key). */
+export function createClient(..._args: unknown[]) {
+  return supabase;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -212,175 +506,47 @@ export interface Database {
   };
 }
 
-// Test connectivity to Supabase with timeout
+/** True when our server and sign-in are reachable. */
 export const testSupabaseConnectivity = async (timeoutMs: number = 3000) => {
-  console.log('🔌 Testing Supabase connectivity...');
-
-  if (isDemoMode) {
-    console.log('ℹ️ Demo mode - skipping connectivity test');
-    return true;
-  }
-
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    const response = await fetch(`${supabaseUrl}/rest/v1/`, {
-      method: 'GET',
-      headers: {
-        apikey: supabaseAnonKey,
-        Authorization: `Bearer ${supabaseAnonKey}`,
-      },
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    const result = {
-      status: response.status,
-      statusText: response.statusText,
-      ok: response.ok,
-    };
-
-    if (response.ok) {
-      console.log('✅ Supabase connectivity: OK', result);
-    } else {
-      console.warn('⚠️ Supabase connectivity: DEGRADED', result);
-    }
-
-    return response.ok;
-  } catch (error: any) {
-    if (error.name === 'AbortError') {
-      console.error('❌ Supabase connectivity: TIMEOUT (>3s)');
-    } else {
-      console.error('❌ Supabase connectivity: FAILED', error.message);
-    }
+    const t = setTimeout(() => controller.abort(), timeoutMs);
+    const r = await fetch('/api/auth/config', { signal: controller.signal });
+    clearTimeout(t);
+    return r.ok;
+  } catch {
     return false;
   }
 };
 
-// Helper function to categorize auth errors
 const categorizeAuthError = (error: any): AuthError => {
-  const message = error?.message || '';
-
-  if (message.includes('Invalid login credentials')) {
+  const code: string = error?.code || '';
+  const message: string = error?.message || '';
+  if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(code)) {
     return {
-      message:
-        'Invalid email or password. Please check your credentials or sign up for a new account.',
+      message: 'Invalid email or password. Please check your credentials or sign up for a new account.',
       code: AuthErrorCode.INVALID_CREDENTIALS,
     };
   }
-
-  if (message.includes('Email not confirmed')) {
-    return {
-      message: 'Please check your email to confirm your account before signing in.',
-      code: AuthErrorCode.EMAIL_NOT_CONFIRMED,
-    };
+  if (code === 'auth/email-already-in-use') {
+    return { message: 'This email is already registered. Please sign in instead.', code: AuthErrorCode.EMAIL_EXISTS };
   }
-
-  if (message.includes('timeout') || message.includes('timed out')) {
-    return {
-      message: 'Authentication timed out. Please check your connection and try again.',
-      code: AuthErrorCode.TIMEOUT,
-    };
+  if (code === 'auth/weak-password' || code === 'auth/password-does-not-meet-requirements') {
+    return { message: 'Please choose a stronger password (at least 6 characters).', code: AuthErrorCode.WEAK_PASSWORD };
   }
-
-  if (message.includes('duplicate key') || message.includes('already registered')) {
-    return {
-      message: 'This email is already registered. Please sign in instead.',
-      code: AuthErrorCode.EMAIL_EXISTS,
-    };
+  if (code === 'auth/network-request-failed' || /network|fetch/i.test(message)) {
+    return { message: 'Could not reach the sign-in service. Please check your connection and try again.', code: AuthErrorCode.NETWORK_ERROR };
   }
-
-  if (error.code === '23505') {
-    return {
-      message: 'This email is already registered. Please sign in instead or use a different email.',
-      code: AuthErrorCode.EMAIL_EXISTS,
-    };
+  if (code === 'auth/too-many-requests') {
+    return { message: 'Too many attempts. Please wait a few minutes and try again.', code: AuthErrorCode.UNKNOWN };
   }
-
-  return {
-    message: message || 'An unexpected error occurred. Please try again.',
-    code: AuthErrorCode.UNKNOWN,
-  };
+  return { message: 'Something went wrong signing in. Please try again.', code: AuthErrorCode.UNKNOWN };
 };
 
-// Helper functions for authentication
-export const signIn = async (
-  email: string,
-  password: string
-): Promise<AuthResponse<SignInData>> => {
-  console.log('signIn called:', { email, isDemoMode, supabaseUrl });
-
-  if (isDemoMode) {
-    // Demo mode - simulate successful login
-    console.log('Using demo mode authentication');
-    const demoUser = {
-      id: 'demo-user-123',
-      email,
-      user_metadata: { full_name: 'Demo User' },
-      created_at: new Date().toISOString(),
-    } as any;
-    return {
-      data: {
-        user: demoUser,
-        session: { user: demoUser, access_token: 'demo-token' },
-      },
-      error: null,
-    };
-  }
-
-  console.log('Using real Supabase authentication');
-  console.log('Supabase client initialized with URL:', supabaseUrl);
-
-  try {
-    console.log('Testing Supabase connectivity...');
-    console.log('Supabase URL:', supabaseUrl);
-    console.log('Has anon key:', !!supabaseAnonKey);
-    const startTime = Date.now();
-
-    console.log('Calling supabase.auth.signInWithPassword...');
-
-    // Call signInWithPassword and wait for the response
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-
-    const duration = Date.now() - startTime;
-
-    console.log('Supabase auth response:', {
-      data: !!data,
-      error: !!error,
-      errorMessage: error?.message,
-      duration: `${duration}ms`,
-      hasUser: !!data?.user,
-      hasSession: !!data?.session,
-    });
-
-    // Check for errors and categorize them
-    if (error) {
-      console.error('Sign in error:', error);
-      return {
-        data: null,
-        error: categorizeAuthError(error),
-      };
-    }
-
-    return { data, error: null };
-  } catch (err: any) {
-    console.error('Supabase auth exception:', {
-      message: err.message,
-      stack: err.stack,
-      name: err.name,
-    });
-
-    // Provide user-friendly error message
-    return {
-      data: null,
-      error: categorizeAuthError(err),
-    };
-  }
+export const signIn = async (email: string, password: string): Promise<AuthResponse<SignInData>> => {
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) return { data: null, error: categorizeAuthError(error) };
+  return { data: data as any, error: null };
 };
 
 export const signUp = async (
@@ -388,172 +554,17 @@ export const signUp = async (
   password: string,
   fullName?: string
 ): Promise<AuthResponse<SignUpData>> => {
-  console.log('signUp called:', { email, fullName, isDemoMode });
-
-  if (isDemoMode) {
-    // Demo mode - simulate successful signup
-    console.log('Using demo mode signup');
-    const demoUser = {
-      id: 'demo-user-123',
-      email,
-      user_metadata: { full_name: fullName || 'Demo User' },
-      created_at: new Date().toISOString(),
-    } as any;
-    return {
-      data: {
-        user: demoUser,
-        session: { user: demoUser, access_token: 'demo-token' },
-      },
-      error: null,
-    };
-  }
-
-  console.log('Using real Supabase signup');
-  console.log('Supabase client initialized with URL:', supabaseUrl);
-
-  try {
-    // Test basic connectivity first
-    const isConnected = await testSupabaseConnectivity();
-    if (!isConnected) {
-      throw new Error('Unable to connect to Supabase - check network and configuration');
-    }
-
-    console.log('Testing Supabase connectivity for signup...');
-    const startTime = Date.now();
-
-    // Add a timeout to prevent hanging - increased to 30 seconds
-    const signupPromise = supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: fullName,
-        },
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Signup timeout after 30 seconds')), 30000)
-    );
-
-    console.log('Starting signup request...');
-
-    // Try direct API call as backup if client hangs
-    const directSignupPromise = fetch(`${supabaseUrl}/auth/v1/signup`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: supabaseAnonKey,
-        Authorization: `Bearer ${supabaseAnonKey}`,
-      },
-      body: JSON.stringify({
-        email,
-        password,
-        data: { full_name: fullName },
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-      }),
-    }).then(async response => {
-      const responseData = await response.json();
-      if (!response.ok) {
-        return { data: null, error: responseData };
-      }
-      return { data: responseData, error: null };
-    });
-
-    // Race between client call and direct API call
-    const { data, error } = (await Promise.race([
-      signupPromise,
-      directSignupPromise.then(result => {
-        console.log('Direct API signup completed first');
-        return result;
-      }),
-      timeoutPromise,
-    ])) as any;
-    const duration = Date.now() - startTime;
-
-    console.log('Supabase signup response:', {
-      data: !!data,
-      error: !!error,
-      errorMessage: error?.message,
-      errorDetails: error,
-      duration: `${duration}ms`,
-      hasUser: !!data?.user,
-      hasSession: !!data?.session,
-    });
-
-    if (error) {
-      console.error('Signup error details:', error);
-      return {
-        data: null,
-        error: categorizeAuthError(error),
-      };
-    }
-
-    return { data, error: null };
-  } catch (err: any) {
-    console.error('Supabase signup exception:', {
-      message: err.message,
-      stack: err.stack,
-      name: err.name,
-    });
-    return { data: null, error: categorizeAuthError(err) };
-  }
+  const { data, error } = await supabase.auth.signUp({ email, password, options: { data: { full_name: fullName } } });
+  if (error) return { data: null, error: categorizeAuthError(error) };
+  return { data: data as any, error: null };
 };
 
-export const signOut = async () => {
-  console.log('🚪 signOut called', { isDemoMode });
-
-  if (isDemoMode) {
-    console.log('✅ Demo mode - clearing session and redirecting');
-    // Clear any local storage auth data
-    localStorage.removeItem('ai-bod-auth');
-    return { error: null };
-  }
-
-  try {
-    console.log('📤 Calling Supabase signOut...');
-    const { error } = await supabase.auth.signOut();
-
-    if (error) {
-      console.error('❌ signOut error:', error);
-    } else {
-      console.log('✅ signOut successful');
-    }
-
-    return { error };
-  } catch (err: any) {
-    console.error('❌ signOut exception:', err);
-    return { error: { message: err.message } };
-  }
-};
+export const signOut = async () => supabase.auth.signOut();
 
 export const getCurrentUser = async () => {
-  if (isDemoMode) {
-    return { user: null, error: null };
-  }
-
-  try {
-    console.log('🔍 Checking current user session...');
-
-    // Get user session without timeout - let Supabase handle it
-    // This prevents logout on page refresh when session check is slow
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-
-    if (error) {
-      console.error('❌ Auth check error:', error.message);
-    } else if (user) {
-      console.log('✅ User session found:', user.email);
-    } else {
-      console.log('ℹ️ No active user session');
-    }
-
-    return { user, error };
-  } catch (err: any) {
-    console.error('❌ Auth check failed:', err.message);
-    return { user: null, error: { message: err.message } };
-  }
+  const { data, error } = await supabase.auth.getUser();
+  return { user: data.user, error };
 };
+
+/** Type of the shared client, for code that used Supabase's SupabaseClient type. */
+export type SupabaseClient = typeof supabase;

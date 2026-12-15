@@ -82,7 +82,9 @@ function loadConfig(): AppConfig {
   // Supabase
   const supabaseUrl = getEnvOrNull('REACT_APP_SUPABASE_URL');
   const supabaseAnonKey = getEnvOrNull('REACT_APP_SUPABASE_ANON_KEY');
-  const hasSupabase = !!(supabaseUrl && supabaseAnonKey);
+  // Data and sign-in now come from our own server (Cloud SQL + Firebase), so
+  // there is nothing to configure in the build.
+  const hasSupabase = true;
 
   // AI Services
   const openaiApiKey = getEnvOrNull('REACT_APP_OPENAI_API_KEY');
@@ -145,13 +147,6 @@ function validateConfig(config: AppConfig): void {
       // SECURITY: Prevent app from running with bypass auth in production
       throw new Error(
         'SECURITY ERROR: Authentication bypass is not allowed in production. Please configure Supabase authentication.'
-      );
-    }
-    if (!config.hasSupabase) {
-      errors.push('CRITICAL: Supabase not configured in production. App will run in demo mode.');
-      // SECURITY: Require database in production
-      throw new Error(
-        'SECURITY ERROR: Supabase must be configured in production. Please set REACT_APP_SUPABASE_URL and REACT_APP_SUPABASE_ANON_KEY.'
       );
     }
     if (config.useMockAi) {

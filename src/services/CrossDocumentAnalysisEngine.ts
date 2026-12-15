@@ -3,7 +3,7 @@
  * Enables VC-level multi-document analysis and comparison
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './supabase';
 import { SecureAIServiceClient } from './secureAIService';
 import { VectorEmbeddingsService } from './VectorEmbeddingsService';
 import { FinancialMetricsExtractor } from './FinancialMetricsExtractor';
@@ -270,7 +270,7 @@ Analyze trends across multiple documents/time periods and return analysis in thi
 Focus on: momentum, inflection points, leading indicators, and trajectory sustainability.`;
 
       const context = {
-        documents: documents?.map(d => ({
+        documents: documents?.map((d: any) => ({
           id: d.id,
           filename: d.filename,
           date: d.document_date,
@@ -334,7 +334,7 @@ ${JSON.stringify(context, null, 2)}`,
 
       if (error) throw error;
 
-      const documentIds = collectionDocs.map(d => d.document_id);
+      const documentIds = collectionDocs.map((d: any) => d.document_id);
       const documents = await this.fetchDocuments(documentIds);
 
       // Get financial analysis

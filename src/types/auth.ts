@@ -1,5 +1,5 @@
 // Auth-related TypeScript types
-import { User as SupabaseUser } from '@supabase/supabase-js';
+import type { AppUser as SupabaseUser } from '../services/supabase';
 
 export interface AuthError {
   message: string;

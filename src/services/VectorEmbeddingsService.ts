@@ -3,7 +3,7 @@
  * Generates and manages vector embeddings for semantic document search
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './supabase';
 
 export interface EmbeddingRequest {
   text: string;
@@ -37,6 +37,18 @@ export class VectorEmbeddingsService {
     this.openaiApiKey = config.openaiApiKey;
   }
 
+  /** Embeddings come from our server (Vertex AI), so no key is held in the page. */
+  private async embedViaServer(texts: string[], taskType: string): Promise<number[][]> {
+    const response = await fetch('/api/embed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texts, taskType }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(`Embedding error: ${data.error || response.status}`);
+    return data.embeddings;
+  }
+
   /**
    * Generate embeddings for a single text
    */
@@ -46,29 +58,8 @@ export class VectorEmbeddingsService {
       const cleanText = this.cleanText(text);
       const truncatedText = this.truncateToTokenLimit(cleanText, 8000);
 
-      const response = await fetch('https://api.openai.com/v1/embeddings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.openaiApiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.embeddingModel,
-          input: truncatedText,
-        }),
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(`OpenAI API error: ${error.error?.message || 'Unknown error'}`);
-      }
-
-      const data = await response.json();
-
-      return {
-        embedding: data.data[0].embedding,
-        tokenCount: data.usage.total_tokens,
-      };
+      const [embedding] = await this.embedViaServer([truncatedText], 'RETRIEVAL_DOCUMENT');
+      return { embedding, tokenCount: Math.ceil(truncatedText.length / 4) };
     } catch (error) {
       console.error('Error generating embedding:', error);
       throw error;
@@ -90,29 +81,10 @@ export class VectorEmbeddingsService {
       for (let i = 0; i < cleanTexts.length; i += batchSize) {
         const batch = cleanTexts.slice(i, i + batchSize);
 
-        const response = await fetch('https://api.openai.com/v1/embeddings', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.openaiApiKey}`,
-          },
-          body: JSON.stringify({
-            model: this.embeddingModel,
-            input: batch,
-          }),
-        });
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(`OpenAI API error: ${error.error?.message || 'Unknown error'}`);
-        }
-
-        const data = await response.json();
-
-        // Map results to our format
-        const batchResults = data.data.map((item: any) => ({
-          embedding: item.embedding,
-          tokenCount: Math.ceil(data.usage.total_tokens / batch.length),
+        const embeddings = await this.embedViaServer(batch, 'RETRIEVAL_DOCUMENT');
+        const batchResults = embeddings.map((embedding, j) => ({
+          embedding,
+          tokenCount: Math.ceil(batch[j].length / 4),
         }));
 
         results.push(...batchResults);
@@ -246,7 +218,7 @@ export class VectorEmbeddingsService {
 
       // Calculate average embedding for the document
       const avgEmbedding = this.calculateAverageEmbedding(
-        sourceChunks.map(c => c.content_embedding)
+        sourceChunks.map((c: any) => c.content_embedding)
       );
 
       // Search for similar chunks

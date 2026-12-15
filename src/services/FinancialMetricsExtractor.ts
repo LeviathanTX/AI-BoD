@@ -3,7 +3,7 @@
  * Extracts and analyzes financial metrics from documents using AI
  */
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from './supabase';
 import { SecureAIServiceClient } from './secureAIService';
 
 export interface FinancialMetric {
