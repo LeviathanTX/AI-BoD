@@ -47,3 +47,5 @@ supabase/.temp/
 .env.prod.test
 .env.production.new
 .env.vercel.production
+
+/server/node_modules
